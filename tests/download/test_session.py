@@ -211,11 +211,41 @@ def test_handling_of_unclosed_memory(fake_token: JsonDict, fake_config: SHConfig
     session = SentinelHubSession(config=fake_config, refresh_before_expiry=0, _token=fake_token)
 
     thread1 = SessionSharingThread(session)
-    thread1.start()
-
     thread2 = SessionSharingThread(session)
-    with pytest.warns(SHUserWarning):
-        thread2.start()
+    try:
+        thread1.start()
 
-    thread1.join()
-    thread2.join()
+        with pytest.warns(SHUserWarning):
+            thread2.start()
+    finally:
+        if thread1.is_alive():
+            thread1.join()
+        if thread2.is_alive():
+            thread2.join()
+
+    with pytest.raises(FileNotFoundError):
+        collect_shared_session()
+
+
+def test_session_sharing_token_refresh(fake_config: SHConfig, requests_mock: Mocker) -> None:
+    initial_token: JsonDict = {"access_token": "initial", "expires_in": 1000, "expires_at": time.time() + 1.0}
+    refreshed_token: JsonDict = {"access_token": "refreshed", "expires_in": 1000, "expires_at": time.time() + 1000.0}
+    requests_mock.post(fake_config.sh_token_url, response_list=[{"json": refreshed_token}])
+
+    session = SentinelHubSession(config=fake_config, refresh_before_expiry=0.8, _token=initial_token)
+    with SessionSharing(session, memory_name="test-refresh"):
+        first = collect_shared_session(memory_name="test-refresh")
+        assert first.token["access_token"] == "initial"
+
+        deadline = time.time() + 2.0
+        current = first
+        while time.time() < deadline:
+            current = collect_shared_session(memory_name="test-refresh")
+            if current.token["access_token"] == "refreshed":
+                break
+            time.sleep(0.05)
+
+        assert current.token["access_token"] == "refreshed"
+
+    with pytest.raises(FileNotFoundError):
+        collect_shared_session(memory_name="test-refresh")
