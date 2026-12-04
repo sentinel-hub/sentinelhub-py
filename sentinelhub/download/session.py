@@ -211,6 +211,7 @@ class SessionSharingThread(Thread):
 
         self._stop_event = Event()
         self._is_memory_shared_event = Event()
+        self._memory: SharedMemory | None = None
 
     def start(self) -> None:
         """Start running the thread.
@@ -225,23 +226,24 @@ class SessionSharingThread(Thread):
         ends only when the thread is stopped."""
         self._stop_event.clear()
 
-        while not self._stop_event.is_set():
-            token = self.session.token
-            self._share_token(token)
+        try:
+            while not self._stop_event.is_set():
+                token = self.session.token
+                self._share_token(token)
 
-            sleep_until_refresh_time = token["expires_at"] - time.time() - self._refresh_time
-            if sleep_until_refresh_time > 0:
-                self._stop_event.wait(timeout=sleep_until_refresh_time)
+                sleep_until_refresh_time = token["expires_at"] - time.time() - self._refresh_time
+                if sleep_until_refresh_time > 0:
+                    self._stop_event.wait(timeout=sleep_until_refresh_time)
+        finally:
+            self._close_shared_memory()
 
     def _share_token(self, token: JsonDict) -> None:
         """A token is encoded into bytes and written into a shared memory block."""
         encoded_token = json.dumps(token).encode()
         memory = self._get_shared_memory(encoded_token)
 
-        try:
-            memory.buf[:] = encoded_token + _NULL_MEMORY_VALUE * (memory.size - len(encoded_token))
-        finally:
-            memory.close()
+        memory.buf[:] = encoded_token + _NULL_MEMORY_VALUE * (memory.size - len(encoded_token))
+        self._is_memory_shared_event.set()
 
     def _get_shared_memory(self, encoded_token: bytes) -> SharedMemory:
         """Provides a shared memory object.
@@ -250,8 +252,8 @@ class SessionSharingThread(Thread):
         Because the memory can be persistent and requires low-level knowledge of `multiprocessing.shared_memory` to
         close it manually this method will close it automatically and inform users about the problem.
         """
-        if self._is_memory_shared_event.is_set():
-            return SharedMemory(name=self.memory_name)
+        if self._memory is not None:
+            return self._memory
 
         try:
             memory = self._create_shared_memory(encoded_token)
@@ -267,9 +269,16 @@ class SessionSharingThread(Thread):
             memory.unlink()
             memory.close()
 
-            memory = self._create_shared_memory(encoded_token)
+            try:
+                memory = self._create_shared_memory(encoded_token)
+            except FileExistsError:
+                # On Windows, named shared memory persists while another handle is open and unlink() is a no-op.
+                memory = SharedMemory(name=self.memory_name)
+                if len(encoded_token) > memory.size:
+                    memory.close()
+                    raise
 
-        self._is_memory_shared_event.set()
+        self._memory = memory
         return memory
 
     def _create_shared_memory(self, encoded_token: bytes) -> SharedMemory:
@@ -284,6 +293,19 @@ class SessionSharingThread(Thread):
             name=self.memory_name,
         )
 
+    def _close_shared_memory(self) -> None:
+        """Unlinks and closes the held shared memory block if one exists."""
+        if self._memory is not None:
+            try:
+                self._memory.unlink()
+            except FileNotFoundError:
+                pass
+            finally:
+                self._memory.close()
+                self._memory = None
+
+        self._is_memory_shared_event.clear()
+
     def join(self, timeout: float | None = None) -> None:
         """The method stops the thread that would otherwise run indefinitely and joins it with the main thread.
 
@@ -292,15 +314,8 @@ class SessionSharingThread(Thread):
         self._stop_event.set()
         super().join(timeout=timeout)
 
-        if self._is_memory_shared_event.is_set():
-            try:
-                memory = SharedMemory(name=self.memory_name)
-                memory.unlink()
-                memory.close()
-            except FileNotFoundError:
-                pass
-
-            self._is_memory_shared_event.clear()
+        if not self.is_alive():
+            self._close_shared_memory()
 
 
 class SessionSharing:
