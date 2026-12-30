@@ -152,6 +152,17 @@ def test_bbox_buffer(bbox, rel_buffered, abs_buffered) -> None:
     assert bbox == bbox.buffer((-0.01, 0.2), relative=False).buffer((0.01, -0.2), relative=False)
 
 
+@pytest.mark.parametrize("coords", [(1, 2, 1, 2), (1, 2, 1, 5), (1, 2, 4, 2)])
+def test_bbox_buffer_zero_size(coords) -> None:
+    bbox = BBox(coords, CRS.WGS84)
+
+    assert bbox.buffer(0) == bbox
+    assert bbox.buffer(0, relative=False) == bbox
+
+    with pytest.raises(ValueError):
+        bbox.buffer(-0.1, relative=False)
+
+
 @pytest.mark.parametrize(("buffer", "relative"), [(-1, True), ((1, -0.5), False)])
 def test_bbox_buffer_fault_input(buffer, relative) -> None:
     bbox = BBox((46.05, 13.21, 47.40, 13.41), CRS.POP_WEB)
