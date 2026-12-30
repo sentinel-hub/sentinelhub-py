@@ -337,7 +337,7 @@ class BBox(_BaseGeometry):
             buffer_y = buffer_y * size_y / 2
 
         for absolute_buffer, size, direction in [(buffer_x, size_x, "horizontal"), (buffer_y, size_y, "vertical")]:
-            if 2 * absolute_buffer + size <= 0:
+            if absolute_buffer < 0 and 2 * absolute_buffer + size <= 0:
                 raise ValueError(
                     f"Negative buffer is too large, cannot reduce the bounding box to nothing in {direction} direction"
                 )
