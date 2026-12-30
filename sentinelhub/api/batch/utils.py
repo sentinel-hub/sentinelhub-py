@@ -111,8 +111,9 @@ def monitor_batch_statistical_job(
 
     request_status = batch_client.get_status(batch_request)
     progress = request_status["completionPercentage"]
+    monitoring_status = [BatchRequestStatus.ANALYSIS_DONE, BatchRequestStatus.PROCESSING]
     with tqdm(total=100, initial=progress, desc="Completion percentage") as progress_bar:
-        while progress < 100:
+        while progress < 100 and BatchRequestStatus(request_status["status"]) in monitoring_status:
             time.sleep(sleep_time)
 
             request_status = batch_client.get_status(batch_request)

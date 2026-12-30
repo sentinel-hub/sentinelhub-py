@@ -62,7 +62,7 @@ def test_monitor_batch_statistical_job(
     monitor_analysis_mock = mocker.patch("sentinelhub.api.batch.utils.monitor_batch_statistical_analysis")
     monitor_analysis_mock.return_value = batch_request
     get_status_mock = mocker.patch("sentinelhub.SentinelHubBatchStatistical.get_status")
-    get_status_mock.side_effect = ({"completionPercentage": x} for x in progress_sequence)
+    get_status_mock.side_effect = ({"status": batch_status.value, "completionPercentage": x} for x in progress_sequence)
 
     sleep_mock = mocker.patch("time.sleep")
     logging_mock = mocker.patch("logging.Logger.info")
@@ -80,6 +80,22 @@ def test_monitor_batch_statistical_job(
 
     is_processing_logged = batch_status is BatchRequestStatus.PROCESSING
     assert logging_mock.call_count == int(is_processing_logged)
+
+
+@pytest.mark.parametrize("final_status", [BatchRequestStatus.FAILED, BatchRequestStatus.STOPPED])
+def test_monitor_batch_statistical_job_ends_early(final_status: BatchRequestStatus, mocker: MockerFixture) -> None:
+    """A job that fails or is stopped never reaches 100 percent, the monitoring has to end anyway."""
+    mocker.patch("sentinelhub.api.batch.utils.monitor_batch_statistical_analysis")
+    mocker.patch("time.sleep")
+    get_status_mock = mocker.patch("sentinelhub.SentinelHubBatchStatistical.get_status")
+    get_status_mock.side_effect = [
+        {"status": "PROCESSING", "completionPercentage": 10},
+        {"status": final_status.value, "completionPercentage": 40},
+    ]
+
+    results = monitor_batch_statistical_job("mocked-request", config=SHConfig())
+
+    assert results == {"status": final_status.value, "completionPercentage": 40}
 
 
 @pytest.mark.parametrize(
